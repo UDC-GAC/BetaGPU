@@ -172,7 +172,7 @@ namespace {
 constexpr int NUM_SLOTS = 3;
 constexpr size_t DEFAULT_TILE = size_t(1) << 18; // fastest of 2^18 to 2^22 on an RTX 3070
 constexpr size_t MIN_TILE = 4096;
-constexpr int MAX_COPY_THREADS = 8;
+constexpr int MAX_COPY_THREADS = 4; // with more, the page faults of a new y get much slower
 
 // Memory that is only reallocated to grow
 class Buffer {

@@ -139,6 +139,18 @@ if(BETA_BUILD_PYTHON)
   # The file name must match the module name, also in Debug builds
   set_target_properties(BetaDistCuda PROPERTIES DEBUG_POSTFIX "")
   target_link_libraries(BetaDistCuda PRIVATE beta_cuda)
+  # Python environments such as conda bring their own C++ runtime, often older than the one of the
+  # compiler, and then the module fails to load. With its own copy it works in any of them.
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_link_options(BetaDistCuda PRIVATE -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL)
+  endif()
+
+  if(BETA_BUILD_TESTS)
+    add_test(NAME python_bindings
+      COMMAND ${Python_EXECUTABLE} ${PROJECT_SOURCE_DIR}/src/pybindings/test_bindings.py)
+    set_tests_properties(python_bindings PROPERTIES
+      ENVIRONMENT "PYTHONPATH=$<TARGET_FILE_DIR:BetaDistCuda>;PYTHONDONTWRITEBYTECODE=1")
+  endif()
 endif()
 
 #
