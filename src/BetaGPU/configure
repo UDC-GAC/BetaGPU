@@ -1,0 +1,37 @@
+#!/bin/sh
+# Finds the beta_cuda library and writes src/Makevars.
+#
+#   BETA_CUDA_HOME  folder where beta_cuda was installed (cmake --install)
+#   CUDA_HOME       CUDA toolkit, by default the one of the nvcc in the PATH
+#
+# The CMake build of the library (BETA_BUILD_R=ON) sets the three files below directly.
+
+if [ -z "$BETA_CUDA_INCLUDE" ]; then BETA_CUDA_INCLUDE="$BETA_CUDA_HOME/include"; fi
+
+if [ -z "$BETA_CUDA_LIBRARY" ]; then
+  for dir in lib lib64 lib/x86_64-linux-gnu; do
+    if [ -f "$BETA_CUDA_HOME/$dir/libbeta_cuda.a" ]; then BETA_CUDA_LIBRARY="$BETA_CUDA_HOME/$dir/libbeta_cuda.a"; fi
+  done
+fi
+
+if [ -z "$CUDART_LIBRARY" ]; then
+  if [ -z "$CUDA_HOME" ] && command -v nvcc >/dev/null; then
+    CUDA_HOME=$(dirname "$(dirname "$(readlink -f "$(command -v nvcc)")")")
+  fi
+  for dir in lib64 lib lib/x86_64-linux-gnu; do
+    if [ -f "$CUDA_HOME/$dir/libcudart_static.a" ]; then CUDART_LIBRARY="$CUDA_HOME/$dir/libcudart_static.a"; fi
+  done
+fi
+
+if [ ! -f "$BETA_CUDA_INCLUDE/beta_cuda/BetaDistCuda.hpp" ] || [ ! -f "$BETA_CUDA_LIBRARY" ]; then
+  echo "ERROR: beta_cuda not found. Build and install it with CMake, and set BETA_CUDA_HOME to its folder." >&2
+  exit 1
+fi
+if [ ! -f "$CUDART_LIBRARY" ]; then
+  echo "ERROR: libcudart_static.a not found. Set CUDA_HOME to the CUDA toolkit." >&2
+  exit 1
+fi
+
+sed -e "s|@BETA_CUDA_INCLUDE@|$BETA_CUDA_INCLUDE|" \
+    -e "s|@BETA_CUDA_LIBRARY@|$BETA_CUDA_LIBRARY|" \
+    -e "s|@CUDART_LIBRARY@|$CUDART_LIBRARY|" src/Makevars.in > src/Makevars

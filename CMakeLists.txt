@@ -12,6 +12,7 @@ endif()
 option(BETA_BUILD_TESTS      "Build the tests (needs GSL and GoogleTest)" ${BETA_TOP_LEVEL})
 option(BETA_BUILD_BENCHMARKS "Build the benchmarks (needs GSL)"           ${BETA_TOP_LEVEL})
 option(BETA_BUILD_PYTHON     "Build the Python module (needs pybind11)"   OFF)
+option(BETA_BUILD_R          "Build the R package (needs R)"              OFF)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -150,6 +151,41 @@ if(BETA_BUILD_PYTHON)
       COMMAND ${Python_EXECUTABLE} ${PROJECT_SOURCE_DIR}/src/pybindings/test_bindings.py)
     set_tests_properties(python_bindings PROPERTIES
       ENVIRONMENT "PYTHONPATH=$<TARGET_FILE_DIR:BetaDistCuda>;PYTHONDONTWRITEBYTECODE=1")
+  endif()
+endif()
+
+#
+# R package
+#
+
+if(BETA_BUILD_R)
+  find_program(R_EXECUTABLE R REQUIRED)
+
+  # Built from a copy, to keep the compiled files out of the sources, and installed in the build
+  # directory: library(BetaGPU, lib.loc = "build/R-lib")
+  set(BETA_R_SOURCE ${PROJECT_SOURCE_DIR}/src/BetaGPU)
+  set(BETA_R_COPY ${CMAKE_CURRENT_BINARY_DIR}/BetaGPU)
+  set(BETA_R_LIBRARY ${CMAKE_CURRENT_BINARY_DIR}/R-lib)
+  file(GLOB_RECURSE BETA_R_FILES CONFIGURE_DEPENDS ${BETA_R_SOURCE}/*)
+
+  add_custom_command(
+    OUTPUT ${BETA_R_LIBRARY}/BetaGPU/DESCRIPTION
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${BETA_R_LIBRARY}
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${BETA_R_SOURCE} ${BETA_R_COPY}
+    COMMAND ${CMAKE_COMMAND} -E env
+      BETA_CUDA_INCLUDE=${PROJECT_SOURCE_DIR}/include
+      BETA_CUDA_LIBRARY=$<TARGET_FILE:beta_cuda>
+      CUDART_LIBRARY=${CUDA_cudart_static_LIBRARY}
+      ${R_EXECUTABLE} CMD INSTALL --preclean --library=${BETA_R_LIBRARY} ${BETA_R_COPY}
+    DEPENDS beta_cuda ${BETA_R_FILES}
+    COMMENT "Building the R package BetaGPU"
+    VERBATIM)
+  add_custom_target(r_package ALL DEPENDS ${BETA_R_LIBRARY}/BetaGPU/DESCRIPTION)
+
+  if(BETA_BUILD_TESTS)
+    add_test(NAME r_package
+      COMMAND ${R_EXECUTABLE} --vanilla --quiet --no-echo -f ${BETA_R_SOURCE}/tests/test-beta.R)
+    set_tests_properties(r_package PROPERTIES ENVIRONMENT "R_LIBS=${BETA_R_LIBRARY}")
   endif()
 endif()
 

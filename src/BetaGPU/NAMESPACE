@@ -1,3 +1,4 @@
-useDynLib(BetaGPU, .registration=TRUE)
-importFrom(Rcpp, evalCpp)
-exportPattern("^[[:alpha:]]+")
+useDynLib(BetaGPU, .registration = TRUE, .fixes = "C_")
+export(beta_pdf_cuda)
+export(beta_cdf_cuda)
+export(beta_cuda_release_memory)
