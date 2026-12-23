@@ -181,7 +181,8 @@ BETA_HD double beta_cdf_prefactor(double x, double a, double b, double ln_norm) 
 
 // Rest of the CDF of one point, once the prefactor is known (0 < x < 1)
 //   limit = (a + 1) / (a + b + 2): below it the fraction is applied directly, above it to 1 - x
-BETA_HD double beta_cdf_from_prefactor(double x, double a, double b, double prefactor, double limit) {
+BETA_HD double beta_cdf_from_prefactor(double x, double a, double b, double prefactor, double limit,
+                                       int *iterations = nullptr) {
   const bool direct = x < limit;
   if (prefactor == 0.0)
     return direct ? 0.0 : 1.0;
@@ -191,7 +192,7 @@ BETA_HD double beta_cdf_from_prefactor(double x, double a, double b, double pref
   const double cf_x = direct ? x : 1.0 - x;
   const double eps_abs = direct ? 0.0 : EPSILON * b / prefactor;
 
-  const double term = prefactor * beta_cont_frac(cf_a, cf_b, cf_x, eps_abs) / cf_a;
+  const double term = prefactor * beta_cont_frac(cf_a, cf_b, cf_x, eps_abs, iterations) / cf_a;
   return direct ? term : 1.0 - term;
 }
 

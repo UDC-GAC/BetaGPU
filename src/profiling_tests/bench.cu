@@ -6,6 +6,9 @@
 #include <cstdlib>
 #include <ctime>
 #include <iostream>
+#include <new>
+#include <stdexcept>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -52,7 +55,7 @@ static std::string get_help_message(std::string prog_name) {
   return "Usage: " + prog_name + R"( [num_elements] [num_iterations] [exec_mode] [function_name]
   num_elements: Number of elements in the input vector
   num_iterations: Number of iterations to run the test
-  exec_mode: Execution mode (seq, omp, cuda, cuda_f)
+  exec_mode: Execution mode (seq, omp, cuda, cuda_f, cuda_omp)
   function_name: Name of the function to test (betapdf, betacdf)
   -p: Use pinned memory (only for CUDA modes)
   -s: Use sorted data
@@ -82,7 +85,7 @@ CommandLineOptions::ExecutionMode parse_exec_mode(char* str) {
   if (mode == "cuda_omp")
     return CommandLineOptions::ExecutionMode::CUDA_OMP;
   
-  throw std::invalid_argument("Invalid execution mode" + mode + "\n\t Valid execution modes are: seq, omp, cuda, cuda_f and cuda_omp");
+  throw std::invalid_argument("Invalid execution mode: " + mode + "\n\t Valid execution modes are: seq, omp, cuda, cuda_f and cuda_omp");
 }
 
 CommandLineOptions::FunctionName parse_function_name(char* str) {
@@ -92,7 +95,7 @@ CommandLineOptions::FunctionName parse_function_name(char* str) {
   if (mode == "betacdf")
     return CommandLineOptions::FunctionName::BETACDF;
   
-  throw std::invalid_argument("Invalid function name" + mode + "\n\t Valid function names are: betapdf, betacdf");
+  throw std::invalid_argument("Invalid function name: " + mode + "\n\t Valid function names are: betapdf, betacdf");
 }
 
 void parse_leftover_args(int argc, char *argv[], CommandLineOptions& options) {
@@ -102,7 +105,7 @@ void parse_leftover_args(int argc, char *argv[], CommandLineOptions& options) {
 
     if (arg == "-p") {
       if (options.exec_mode != CommandLineOptions::ExecutionMode::CUDA && options.exec_mode != CommandLineOptions::ExecutionMode::CUDA_F && options.exec_mode != CommandLineOptions::ExecutionMode::CUDA_OMP) {
-        exit(EXIT_FAILURE);
+        throw std::invalid_argument("-p is only for the CUDA modes");
       }
       options.using_pinned_memory = true;
       used = true;
@@ -141,7 +144,7 @@ CommandLineOptions parse_command_line(int argc, char *argv[]) {
   CommandLineOptions options;
   if (argc < 5) {
     std::cerr << get_help_message(argv[0]) << std::endl;
-    exit(EXIT_SUCCESS);
+    exit(EXIT_FAILURE);
   }
 
   options.num_elements = parse_positive_int(argv[1]);
@@ -282,6 +285,30 @@ void generate_data(T *data, size_t size, bool sorted = false) {
   }
 }
 
+// Pinned or normal memory, freed at the end
+template <typename T>
+class Array {
+public:
+  Array(size_t size, bool pinned) {
+    if (pinned) {
+      if (cudaMallocHost(&pinned_data, size * sizeof(T)) != cudaSuccess)
+        throw std::bad_alloc();
+      std::fill_n(data(), size, T(0));
+    } else {
+      normal_data.resize(size);
+    }
+  }
+  ~Array() { if (pinned_data != nullptr) cudaFreeHost(pinned_data); }
+  Array(const Array &) = delete;
+  Array &operator=(const Array &) = delete;
+
+  T *data() { return pinned_data != nullptr ? pinned_data : normal_data.data(); }
+
+private:
+  T *pinned_data = nullptr;
+  vector<T> normal_data;
+};
+
 int 
 main (int argc, char *argv[]) {
 
@@ -289,84 +316,34 @@ main (int argc, char *argv[]) {
 
   CommandLineOptions options = parse_command_line(argc, argv);
   print_execution_parameters(options);
-  double alpha = options.alpha;
-  double beta = options.beta;
 
-  if (!options.using_pinned_memory) {
-  
-    vector<double> x(options.num_elements), y(options.num_elements);
-    vector<float> x_f, y_f;
-    if (options.exec_mode == CommandLineOptions::ExecutionMode::CUDA_F) {
-      x_f.resize(options.num_elements);
-      y_f.resize(options.num_elements);
-    }
+  const size_t size = options.num_elements;
+  const bool use_float = options.exec_mode == CommandLineOptions::ExecutionMode::CUDA_F;
+  const bool use_cuda = options.exec_mode != CommandLineOptions::ExecutionMode::SEQ && options.exec_mode != CommandLineOptions::ExecutionMode::OMP;
 
-    generate_data<double>(x.data(), options.num_elements, options.using_sorted_data);
+  Array<double> x(use_float ? 0 : size, options.using_pinned_memory), y(use_float ? 0 : size, options.using_pinned_memory);
+  Array<float> x_f(use_float ? size : 0, options.using_pinned_memory), y_f(use_float ? size : 0, options.using_pinned_memory);
 
-    if (options.exec_mode == CommandLineOptions::ExecutionMode::CUDA_F)
-      std::transform(x.begin(), x.end(), x_f.begin(), [](double x) { return (float)x; });
+  if (use_float)
+    generate_data<float>(x_f.data(), size, options.using_sorted_data);
+  else
+    generate_data<double>(x.data(), size, options.using_sorted_data);
 
-    auto full_start = profile_clock_t::now();
-    for (int i = 1; i <= options.num_iterations; i++) {
-      
-      auto start = profile_clock_t::now();
-      execute_test(options, x.data(), x_f.data(), y.data(), y_f.data(), alpha, beta, options.num_elements);
-      auto end = profile_clock_t::now();
-
-      cerr << "Itr[" << i << "]\t\tTime = \t\t" << profile_duration_t(end - start).count() << endl;
-    }
-    auto full_end = profile_clock_t::now();
-    cerr << "Total time = " << profile_duration_t(full_end - full_start).count() << endl;
-
-  } else {
-     if (options.exec_mode == CommandLineOptions::ExecutionMode::CUDA || options.exec_mode == CommandLineOptions::ExecutionMode::CUDA_OMP) {
-      double* x; 
-      double* y;
-      cudaMallocHost(&x, options.num_elements * sizeof(double));
-      cudaMallocHost(&y, options.num_elements * sizeof(double));
-      float *x_f, *y_f;
-
-      generate_data<double>(x, options.num_elements, options.using_sorted_data);
-
-      auto full_start = profile_clock_t::now();
-      for (int i = 1; i <= options.num_iterations; i++) {
-        
-        auto start = profile_clock_t::now();
-        execute_test(options, x, x_f, y, y_f, alpha, beta, options.num_elements);
-        auto end = profile_clock_t::now();
-
-        cerr << "Itr[" << i << "]\t\tTime = \t\t" << profile_duration_t(end - start).count() << endl;
-      }
-      auto full_end = profile_clock_t::now();
-      cerr << "Total time = " << profile_duration_t(full_end - full_start).count() << endl;
-
-      cudaFreeHost(x);
-      cudaFreeHost(y);
-     }
-     if (options.exec_mode == CommandLineOptions::ExecutionMode::CUDA_F){
-      double *x_d, *y_d;
-      float* x; 
-      float* y;
-      cudaMallocHost(&x, options.num_elements * sizeof(float));
-      cudaMallocHost(&y, options.num_elements * sizeof(float));
-
-      generate_data<float>(x, options.num_elements, options.using_sorted_data);
-
-      auto full_start = profile_clock_t::now();
-      for (int i = 1; i <= options.num_iterations; i++) {
-        
-        auto start = profile_clock_t::now();
-        execute_test(options, x_d, x, y_d, y, alpha, beta, options.num_elements);
-        auto end = profile_clock_t::now();
-
-        cerr << "Itr[" << i << "]\t\tTime = \t\t" << profile_duration_t(end - start).count() << endl;
-      }
-      auto full_end = profile_clock_t::now();
-      cerr << "Total time = " << profile_duration_t(full_end - full_start).count() << endl;
-
-      cudaFreeHost(x);
-      cudaFreeHost(y);
-     }
+  // Untimed call: starting CUDA and compiling the kernels for this GPU
+  if (use_cuda) {
+    double x_warm_up = 0.5, y_warm_up;
+    betapdf_cuda(&x_warm_up, &y_warm_up, 1., 1., 1);
   }
-  
+
+  auto full_start = profile_clock_t::now();
+  for (int i = 1; i <= options.num_iterations; i++) {
+
+    auto start = profile_clock_t::now();
+    execute_test(options, x.data(), x_f.data(), y.data(), y_f.data(), options.alpha, options.beta, size);
+    auto end = profile_clock_t::now();
+
+    cerr << "Itr[" << i << "]\t\tTime = \t\t" << profile_duration_t(end - start).count() << endl;
+  }
+  auto full_end = profile_clock_t::now();
+  cerr << "Total time = " << profile_duration_t(full_end - full_start).count() << endl;
 }

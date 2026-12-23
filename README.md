@@ -1,100 +1,134 @@
 # Beta Distribution Library
 
-This repository contains a C++/CUDA library for computing the Beta Probability Density Function (PDF) and Cumulative Distribution Function (CDF) using the regularized incomplete beta function. The library is optimized for high performance using CUDA for GPU acceleration and OpenMP for parallel processing on CPUs.
+A C++/CUDA library that computes the probability density function (PDF) and the cumulative distribution function (CDF, the regularized incomplete beta function) of the beta distribution on NVIDIA GPUs. It has optional Python and R bindings.
 
-## Compilation Requirements
+It works on any GPU supported by the installed CUDA Toolkit. It is tested on an RTX 3070, and also compiles for the T4, A100, RTX 40 and H100 generations.
 
-To compile the library, you need the following:
+## Building
 
-- A C++ compiler (e.g., `g++`)
-- CUDA Toolkit (e.g., `nvcc`)
-- GNU Scientific Library (GSL)
-- OpenMP
-- CMake (for building the project)
+The library needs a C++17 compiler, the CUDA Toolkit (11 or newer), OpenMP and CMake 3.20 or newer.
 
-## Installing and Building Instructions
+```sh
+git clone https://github.com/UDC-GAC/BetaGPU.git
+cd BetaGPU
+cmake -S . -B build
+cmake --build build -j
+```
 
-1. **Clone the repository**:
-   ```sh
-   git clone https://github.com/yourusername/beta_dev.git
-   cd beta_dev
-   ```
+The library goes to `lib/` and the programs to `bin/`. These options choose what else is built:
 
-2. **Create a build directory and navigate to it**:
-   ```sh
-   mkdir build
-   cd build
-   ```
+| Option | Default | Builds | Also needs |
+|---|---|---|---|
+| `BETA_BUILD_TESTS` | `ON` | Tests | GSL, GoogleTest |
+| `BETA_BUILD_BENCHMARKS` | `ON` | Benchmarks | GSL |
+| `BETA_BUILD_PYTHON` | `OFF` | Python module | Python, pybind11 |
+| `BETA_BUILD_R` | `OFF` | R package | R |
 
-3. **Run CMake to configure the project**:
-   ```sh
-   cmake ..
-   ```
+For example, only the library and the Python module:
 
-4. **Build the project**:
-   ```sh
-   make
-   ```
+```sh
+cmake -S . -B build -DBETA_BUILD_TESTS=OFF -DBETA_BUILD_BENCHMARKS=OFF \
+      -DBETA_BUILD_PYTHON=ON -DPython_EXECUTABLE=$(which python)
+```
 
-5. **Run the example**:
-   ```sh
-   ./example
-   ```
+Run the tests with `ctest --test-dir build -j4` (CMake 3.20 or newer).
 
-## Functions Provided
+### First run
 
-The library provides the following functions:
+By default the GPU code is generic, and the driver compiles it for the installed GPU the first time it is used. That takes about 0.3 s, and the driver keeps the result for the next runs. To avoid it, list the GPUs when configuring:
 
-- `betapdf_kernel`: Computes the Beta PDF for double precision inputs.
-- `betapdf_kernel_f`: Computes the Beta PDF for single precision inputs.
-- `betacdf_kernel`: Computes the Beta CDF for double precision inputs.
-- `betacdf_kernel_f`: Computes the Beta CDF for single precision inputs.
+```sh
+cmake -S . -B build -DCMAKE_CUDA_ARCHITECTURES="75;80;86"   # T4, A100, RTX 30
+```
 
-## Usage Example
-
-Here is an example of how to use the library to compute the Beta PDF:
+## C++
 
 ```cpp
-#include "BetaDistCuda.hpp"
+#include <beta_cuda/BetaDistCuda.hpp>
 #include <iostream>
 #include <vector>
 
 int main() {
-    // Input data
-    std::vector<double> x = {0.1, 0.5, 0.9};
-    std::vector<double> y(x.size());
-    double alpha = 2.0;
-    double beta = 5.0;
-    size_t size = x.size();
+    std::vector<double> x = {0.1, 0.5, 0.9}, y(x.size());
 
-    // Allocate device memory
-    double *d_x, *d_y;
-    cudaMalloc(&d_x, size * sizeof(double));
-    cudaMalloc(&d_y, size * sizeof(double));
+    betapdf_cuda(x.data(), y.data(), 2.0, 5.0, x.size());
+    betacdf_cuda(x.data(), y.data(), 2.0, 5.0, x.size());
 
-    // Copy data to device
-    cudaMemcpy(d_x, x.data(), size * sizeof(double), cudaMemcpyHostToDevice);
+    // Two distributions on the same points: y2 has the 3 results of the first, then the 3 of the second
+    std::vector<double> alpha = {2.0, 0.5}, beta = {5.0, 0.5}, y2(x.size() * alpha.size());
+    betacdf_cuda(x.data(), y2.data(), alpha.data(), beta.data(), x.size(), alpha.size());
 
-    // Launch kernel
-    int blockSize = 256;
-    int numBlocks = (size + blockSize - 1) / blockSize;
-    betapdf_kernel<<<numBlocks, blockSize>>>(d_x, d_y, alpha, beta, size);
-
-    // Copy result back to host
-    cudaMemcpy(y.data(), d_y, size * sizeof(double), cudaMemcpyDeviceToHost);
-
-    // Print result
-    for (size_t i = 0; i < size; ++i) {
-        std::cout << "Beta PDF(" << x[i] << ") = " << y[i] << std::endl;
-    }
-
-    // Free device memory
-    cudaFree(d_x);
-    cudaFree(d_y);
-
-    return 0;
+    for (double v : y2) std::cout << v << std::endl;
 }
 ```
+
+To use it from another CMake project, install it (`cmake --install build --prefix <folder>`) and add:
+
+```cmake
+find_package(BetaCuda REQUIRED)
+target_link_libraries(my_program PRIVATE BetaCuda::beta_cuda)
+```
+
+| Function | Computes |
+|---|---|
+| `betapdf_cuda` | PDF, in `double` or `float`, or of several distributions (`double`) |
+| `betacdf_cuda` | CDF, or CDF of several distributions (`double`) |
+| `betacdf_cuda_GPU_CPU` | CDF, sharing the work between the GPU and the CPU cores |
+| `beta_cuda_release_memory` | Frees the buffers kept between calls |
+
+- **Memory.** By default the pointers are CPU memory of any size. Pinned memory (`cudaMallocHost`) is faster. With `Memory_Type::DEVICE` they are GPU memory, and **the call returns before the result is ready**: see `BetaDistCuda.hpp`. `GPU_Array` helps to manage arrays that are used on both sides.
+- **Special values.** `alpha` or `beta` that are not positive and finite give NaN. Outside [0, 1] the PDF is 0 and the CDF is 0 or 1.
+- **Errors.** CUDA errors are thrown as `std::runtime_error`.
+- **Precision.** With parameters up to about 1000, relative errors are around 1e-12 or lower. They grow with the parameters, to around 1e-9 at 1e6 and 1e-8 at 1e7.
+
+## Python
+
+Build with `-DBETA_BUILD_PYTHON=ON`. The module is left in the build folder.
+
+```python
+import sys; sys.path.insert(0, "build")
+import numpy as np
+from BetaDistCuda import beta_pdf_cuda, beta_cdf_cuda
+
+x = np.random.rand(4_000_000)
+y = beta_pdf_cuda(x, 9.34, 11.34)                # NumPy array with the shape of x
+m = beta_cdf_cuda(x, [0.5, 2, 30], [0.5, 3, 11]) # shape (3, 4000000)
+beta_pdf_cuda(x, 9.34, 11.34, out=y)             # reuses y, a bit faster
+```
+
+GPU arrays work without going through the CPU, and the result stays on the GPU:
+
+```python
+y = beta_cdf_cuda(cupy_array, 2, 3);  cupy.asarray(y)
+y = beta_cdf_cuda(torch_tensor, 2, 3); torch.from_dlpack(y)
+```
+
+They must be contiguous and `float64`. `beta_pdf_cuda_f` is the `float32` version of the PDF, and `beta_cdf_cuda_GPU_CPU` the version of the CDF that also uses the CPU.
+
+## R
+
+Build with `-DBETA_BUILD_R=ON`. The package is installed in `build/R-lib`.
+
+```r
+library(BetaGPU, lib.loc = "build/R-lib")
+
+x <- runif(4e6)
+y <- beta_cdf_cuda(x, 2, 3)                        # like pbeta(x, 2, 3)
+m <- beta_pdf_cuda(x, c(0.5, 2, 30), c(0.5, 3, 11)) # one column per distribution
+```
+
+To install it in the usual R library instead, install the C++ library first:
+
+```sh
+cmake --install build --prefix ~/beta_cuda
+BETA_CUDA_HOME=~/beta_cuda R CMD INSTALL src/BetaGPU
+```
+
+## Benchmarks
+
+`bin/bench_base <elements> <iterations> <seq|omp|cuda|cuda_f|cuda_omp> <betapdf|betacdf> [-p] [-s] [-a alpha] [-b beta]`, where `-p` uses pinned memory and `-s` sorted data. `scripts/ft3/` has the scripts used on the FinisTerrae III supercomputer. `compare-gpus.sh` compares this version with the previous formulas.
+
+The tag `pre-log-form` has the version before the formulas of the PDF and the CDF were changed.
 
 ## License
 
