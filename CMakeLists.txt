@@ -36,11 +36,11 @@ if(BETA_TOP_LEVEL)
   set(CMAKE_CUDA_FLAGS_DEBUG "-g -lineinfo -DDEBUG")
   set(CMAKE_CUDA_FLAGS_RELEASE "-O3")
 
-  # The scripts in scripts/ expect the programs in bin/
-  if(NOT DEFINED CMAKE_ARCHIVE_OUTPUT_DIRECTORY)
+  # The scripts in scripts/ expect the programs in bin/. pip builds keep everything in their folder.
+  if(NOT DEFINED CMAKE_ARCHIVE_OUTPUT_DIRECTORY AND NOT SKBUILD)
     set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/lib)
   endif()
-  if(NOT DEFINED CMAKE_RUNTIME_OUTPUT_DIRECTORY)
+  if(NOT DEFINED CMAKE_RUNTIME_OUTPUT_DIRECTORY AND NOT SKBUILD)
     set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/bin)
   endif()
 endif()
@@ -151,6 +151,10 @@ if(BETA_BUILD_PYTHON)
     get_filename_component(BETA_LIBSTDCXX_DIR "${BETA_LIBSTDCXX}" DIRECTORY)
     target_link_options(BetaDistCuda PRIVATE
       "-L${BETA_LIBSTDCXX_DIR}" -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL)
+  endif()
+
+  if(SKBUILD) # set by scikit-build-core, when building with pip
+    install(TARGETS BetaDistCuda LIBRARY DESTINATION . COMPONENT python)
   endif()
 
   if(BETA_BUILD_TESTS)

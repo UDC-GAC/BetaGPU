@@ -24,12 +24,13 @@ The library goes to `lib/` and the programs to `bin/`. These options choose what
 | `BETA_BUILD_PYTHON` | `OFF` | Python module | Python, pybind11 |
 | `BETA_BUILD_R` | `OFF` | R package | R |
 
-For example, only the library and the Python module:
+For example, only the library:
 
 ```sh
-cmake -S . -B build -DBETA_BUILD_TESTS=OFF -DBETA_BUILD_BENCHMARKS=OFF \
-      -DBETA_BUILD_PYTHON=ON -DPython_EXECUTABLE=$(which python)
+cmake -S . -B build -DBETA_BUILD_TESTS=OFF -DBETA_BUILD_BENCHMARKS=OFF
 ```
+
+To install only the Python module, `pip install .` is simpler: see [Python](#python).
 
 Run the tests with `ctest --test-dir build -j4` (CMake 3.20 or newer).
 
@@ -62,7 +63,7 @@ int main() {
 }
 ```
 
-To use it from another CMake project, install it (`cmake --install build --prefix <folder>`) and add:
+To use it from another CMake project, install it with `cmake --install build --prefix <folder>`, configure that project with `-DCMAKE_PREFIX_PATH=<folder>` and add:
 
 ```cmake
 find_package(BetaCuda REQUIRED)
@@ -83,10 +84,30 @@ target_link_libraries(my_program PRIVATE BetaCuda::beta_cuda)
 
 ## Python
 
-Build with `-DBETA_BUILD_PYTHON=ON`. The module is left in the build folder.
+From a clone of the repository:
+
+```sh
+pip install .
+```
+
+pip compiles the module, so it needs the CUDA Toolkit (`nvcc` in the `PATH`) and a C++17 compiler. It downloads the rest, and does not build the tests or the benchmarks. To avoid the compilation of the first run (see [First run](#first-run)), list the GPUs:
+
+```sh
+CUDAARCHS="75;80;86" pip install .
+```
+
+The module can also be built with CMake, which is handier for development. It is left in the build folder:
+
+```sh
+pip install pybind11 numpy
+cmake -S . -B build -DBETA_BUILD_PYTHON=ON -DPython_EXECUTABLE=$(which python)
+cmake --build build -j
+PYTHONPATH=build python src/pybindings/test_bindings.py
+```
+
+Usage:
 
 ```python
-import sys; sys.path.insert(0, "build")
 import numpy as np
 from BetaDistCuda import beta_pdf_cuda, beta_cdf_cuda
 

@@ -1,0 +1,23 @@
+# pip install .   builds the Python module with CMake. It needs the CUDA Toolkit and a C++ compiler.
+[build-system]
+requires = ["scikit-build-core>=0.10", "pybind11>=2.12"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "betagpu"
+version = "1.1.0"
+description = "Beta distribution PDF and CDF on NVIDIA GPUs"
+readme = "README.md"
+requires-python = ">=3.8"
+dependencies = ["numpy"]
+
+[tool.scikit-build]
+cmake.build-type = "Release"
+build-dir = "build/{wheel_tag}"
+install.components = ["python"] # only the module, not the C++ library and its headers
+wheel.packages = []
+
+[tool.scikit-build.cmake.define]
+BETA_BUILD_PYTHON = "ON"
+BETA_BUILD_TESTS = "OFF"
+BETA_BUILD_BENCHMARKS = "OFF"
