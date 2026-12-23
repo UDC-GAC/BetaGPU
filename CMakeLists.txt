@@ -33,7 +33,7 @@ if(BETA_TOP_LEVEL)
   set(CMAKE_CXX_FLAGS_DEBUG "-g -O0 -DDEBUG")
   set(CMAKE_CXX_FLAGS_RELEASE "-O3")
   set(CMAKE_CUDA_FLAGS_DEBUG "-g -lineinfo -DDEBUG")
-  set(CMAKE_CUDA_FLAGS_RELEASE "-O3 -use_fast_math")
+  set(CMAKE_CUDA_FLAGS_RELEASE "-O3")
 
   # The scripts in scripts/ expect the programs in bin/
   if(NOT DEFINED CMAKE_ARCHIVE_OUTPUT_DIRECTORY)
@@ -46,7 +46,6 @@ endif()
 
 find_package(CUDAToolkit REQUIRED)
 find_package(OpenMP REQUIRED COMPONENTS CXX)
-find_package(GSL REQUIRED)
 
 #
 # Library
@@ -67,13 +66,14 @@ target_compile_options(beta_cuda PRIVATE
   $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=${OpenMP_CXX_FLAGS}>)
 target_link_libraries(beta_cuda
   PUBLIC CUDA::cudart_static
-  PRIVATE OpenMP::OpenMP_CXX GSL::gsl)
+  PRIVATE OpenMP::OpenMP_CXX)
 
 #
 # GSL reference implementation, used by the tests and benchmarks
 #
 
 if(BETA_BUILD_TESTS OR BETA_BUILD_BENCHMARKS)
+  find_package(GSL REQUIRED)
   add_library(beta_gsl STATIC src/src_ref/BetaDistGsl.cpp)
   target_compile_features(beta_gsl PUBLIC cxx_std_17)
   target_link_libraries(beta_gsl PRIVATE GSL::gsl)
