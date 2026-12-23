@@ -138,12 +138,19 @@ if(BETA_BUILD_PYTHON)
 
   pybind11_add_module(BetaDistCuda MODULE src/pybindings/BetaDistCuda.cpp)
   # The file name must match the module name, also in Debug builds
-  set_target_properties(BetaDistCuda PROPERTIES DEBUG_POSTFIX "")
+  # Link with the C++ compiler: linking a CUDA library would select nvcc's host compiler, which can
+  # be another version of GCC, with another C++ runtime
+  set_target_properties(BetaDistCuda PROPERTIES DEBUG_POSTFIX "" LINKER_LANGUAGE CXX)
   target_link_libraries(BetaDistCuda PRIVATE beta_cuda)
   # Python environments such as conda bring their own C++ runtime, often older than the one of the
-  # compiler, and then the module fails to load. With its own copy it works in any of them.
+  # compiler, and then the module fails to load. With its own copy it works in any of them. The
+  # folder is given explicitly because CMake also adds the one of nvcc's host compiler.
   if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    target_link_options(BetaDistCuda PRIVATE -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL)
+    execute_process(COMMAND ${CMAKE_CXX_COMPILER} -print-file-name=libstdc++.a
+      OUTPUT_VARIABLE BETA_LIBSTDCXX OUTPUT_STRIP_TRAILING_WHITESPACE)
+    get_filename_component(BETA_LIBSTDCXX_DIR "${BETA_LIBSTDCXX}" DIRECTORY)
+    target_link_options(BetaDistCuda PRIVATE
+      "-L${BETA_LIBSTDCXX_DIR}" -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL)
   endif()
 
   if(BETA_BUILD_TESTS)
