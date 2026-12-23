@@ -1,220 +1,163 @@
 cmake_minimum_required(VERSION 3.20 FATAL_ERROR)
-project(beta_dist_cuda LANGUAGES CXX CUDA)
+project(beta_dist_cuda VERSION 1.1.0 LANGUAGES CXX CUDA)
 
-enable_testing()
+if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+  set(BETA_TOP_LEVEL ON)
+else()
+  set(BETA_TOP_LEVEL OFF)
+endif()
 
-set (CMAKE_CXX_STANDARD 17
-     CMAKE_CXX_STANDARD_REQUIRED ON)
+# The library itself only needs CUDA and OpenMP. Everything else is optional, and its dependencies
+# are only looked for when the option is on.
+option(BETA_BUILD_TESTS      "Build the tests (needs GSL and GoogleTest)" ${BETA_TOP_LEVEL})
+option(BETA_BUILD_BENCHMARKS "Build the benchmarks (needs GSL)"           ${BETA_TOP_LEVEL})
+option(BETA_BUILD_PYTHON     "Build the Python module (needs pybind11)"   OFF)
 
-set(CMAKE_DEBUG_POSTFIX "d")
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CUDA_STANDARD 17)
+set(CMAKE_CUDA_STANDARD_REQUIRED ON)
 
-set(DEBUG_MACRO_FLAG "-DDEBUG")
+# No CUDA_ARCHITECTURES here on purpose: the default is the generic code of the CUDA toolkit, which
+# the driver compiles for the installed GPU the first time it runs (and then caches), so the same
+# build works on any GPU. To embed code for known GPUs and skip that first-run compilation:
+#   cmake -DCMAKE_CUDA_ARCHITECTURES="75;80;86" ..
 
-set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/lib)
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/bin)
- 
+if(BETA_TOP_LEVEL)
+  if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release)
+  endif()
+
+  set(CMAKE_DEBUG_POSTFIX "d")
+  set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wall -Wextra")
+  set(CMAKE_CXX_FLAGS_DEBUG "-g -O0 -DDEBUG")
+  set(CMAKE_CXX_FLAGS_RELEASE "-O3")
+  set(CMAKE_CUDA_FLAGS_DEBUG "-g -lineinfo -DDEBUG")
+  set(CMAKE_CUDA_FLAGS_RELEASE "-O3 -use_fast_math")
+
+  # The scripts in scripts/ expect the programs in bin/
+  if(NOT DEFINED CMAKE_ARCHIVE_OUTPUT_DIRECTORY)
+    set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/lib)
+  endif()
+  if(NOT DEFINED CMAKE_RUNTIME_OUTPUT_DIRECTORY)
+    set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/bin)
+  endif()
+endif()
+
+find_package(CUDAToolkit REQUIRED)
+find_package(OpenMP REQUIRED COMPONENTS CXX)
 find_package(GSL REQUIRED)
-find_package(GTest REQUIRED)
-find_package(OpenMP REQUIRED)
-
-## Python binding
-find_package(pybind11 REQUIRED)
-set(PYBIND11_CPP_STANDARD -std=c++17)
-
-include(GoogleTest)
-
-include_directories(BEFORE ${CMAKE_SOURCE_DIR}/include)
-
-file(GLOB_RECURSE GSL_LIB_FILES "src/src_ref/*.cpp")
-file(GLOB_RECURSE CUDA_LIB_FILES "src/src_cuda/*.cu")
-file(GLOB_RECURSE CUDA_LIB_INCLUDES "include/beta_cuda/*.hpp")
-
-# Compilation modes
-if (NOT CMAKE_BUILD_TYPE)
-  set (CMAKE_BUILD_TYPE Release)
-endif()
-set (CMAKE_CXX_FLAGS_DEBUG "-g -O0 ${DEBUG_MACRO_FLAG}")
-set (CMAKE_CXX_FLAGS_RELEASE "-O3")
-
-#Add flags to the C++ compilation
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wall -Wextra")
-#set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} -use_fast_math")
-#NCU para sacar reporte y luego nsight en mi maquina
-
-set(CMAKE_CUDA_FLAGS_DEBUG "-g -lineinfo ${DEBUG_MACRO_FLAG}")
-# No global -maxrregcount: register budgets are set per kernel and per architecture with
-# __launch_bounds__ in src/src_cuda/BetaDistCuda.cu (BETA_MIN_BLOCKS_PER_SM).
-set(CMAKE_CUDA_FLAGS_RELEASE "-O3 -use_fast_math")
 
 #
-#
-# library GSL
-#
-#
- 
-add_library(beta_gsl STATIC ${GSL_LIB_FILES} )
- 
-# Request that particles be built with -std=c++11
-# As this is a public compile feature anything that links to 
-# particles will also build with -std=c++11
-target_compile_features(beta_gsl PUBLIC cxx_std_17)
-
-# Link against the GSL library
-target_link_libraries(beta_gsl PRIVATE GSL::gsl)
-
-#
-#
-# library CUDA
-#
+# Library
 #
 
-add_library(beta_cuda STATIC ${CUDA_LIB_FILES} )
+add_library(beta_cuda STATIC
+  src/src_cuda/BetaDistCuda.cu
+  src/src_cuda/GPU_Array.cu)
+add_library(BetaCuda::beta_cuda ALIAS beta_cuda)
 target_compile_features(beta_cuda PUBLIC cxx_std_17)
-target_link_libraries(beta_cuda PRIVATE GSL::gsl OpenMP::OpenMP_CXX)
-set_target_properties( beta_cuda
-                       PROPERTIES 
-                       POSITION_INDEPENDENT_CODE ON
-                       CUDA_SEPARABLE_COMPILATION ON
-                       CUDA_RESOLVE_DEVICE_SYMBOLS ON)
-set_target_properties(beta_cuda PROPERTIES CUDA_ARCHITECTURES "75;80;86")
-
-#move .hpp files to include
-install(FILES ${CUDA_LIB_INCLUDES} DESTINATION ${CMAKE_INSTALL_PREFIX}/include/beta_cuda CONFIGURATIONS ${CMAKE_BUILD_TYPE})
-install(TARGETS beta_cuda DESTINATION ${CMAKE_INSTALL_PREFIX}/lib CONFIGURATIONS ${CMAKE_BUILD_TYPE})
- 
-# We need to explicitly state that we need all CUDA files in the 
-# particle library to be built with -dc as the member functions 
-# could be called by other libraries and executables
-#set_target_properties( beta_gsl
-#                       PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
-
+target_include_directories(beta_cuda PUBLIC
+  $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>)
+set_target_properties(beta_cuda PROPERTIES POSITION_INDEPENDENT_CODE ON)
+# OpenMP::OpenMP_CXX only adds its flag to C++ files. The .cu files also have host loops, so
+# without this their '#pragma omp' lines are ignored and the loops run on one thread.
+target_compile_options(beta_cuda PRIVATE
+  $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=${OpenMP_CXX_FLAGS}>)
+target_link_libraries(beta_cuda
+  PUBLIC CUDA::cudart_static
+  PRIVATE OpenMP::OpenMP_CXX GSL::gsl)
 
 #
-#
-# tests
-#
+# GSL reference implementation, used by the tests and benchmarks
 #
 
-add_executable(test_gtest src/test.cpp)
-target_link_libraries(test_gtest PRIVATE beta_gsl beta_cuda OpenMP::OpenMP_CXX GTest::GTest GTest::Main )
-set_target_properties( test_gtest
-                       PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
-set_target_properties(test_gtest PROPERTIES CUDA_ARCHITECTURES "75;80;86")
-
-gtest_discover_tests(test_gtest)
- 
-if(APPLE)
-  # We need to add the path to the driver (libcuda.dylib) as an rpath, 
-  # so that the static cuda runtime can find it at runtime.
-  set_property(TARGET main_cuda_test 
-               PROPERTY
-               BUILD_RPATH ${CMAKE_CUDA_IMPLICIT_LINK_DIRECTORIES})
+if(BETA_BUILD_TESTS OR BETA_BUILD_BENCHMARKS)
+  add_library(beta_gsl STATIC src/src_ref/BetaDistGsl.cpp)
+  target_compile_features(beta_gsl PUBLIC cxx_std_17)
+  target_link_libraries(beta_gsl PRIVATE GSL::gsl)
 endif()
 
 #
-#
-# main_gsl
-#
+# Tests
 #
 
-add_executable(main_gsl_test src/main_gsl.cpp)
- 
-#set_property(TARGET main_test 
-#             PROPERTY CUDA_SEPARABLE_COMPILATION ON)
-target_link_libraries(main_gsl_test PRIVATE beta_gsl)
+if(BETA_BUILD_TESTS)
+  enable_testing()
+  include(GoogleTest)
+  find_package(GTest REQUIRED)
 
-#
-#
-# main_cu
-#
-#
-
-add_executable(main_cuda_test src/main_cu.cpp)
-set_target_properties( main_cuda_test
-                       PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
-set_target_properties(main_cuda_test PROPERTIES CUDA_ARCHITECTURES "75;80;86")
-target_link_libraries(main_cuda_test PRIVATE beta_cuda)
- 
-if(APPLE)
-  # We need to add the path to the driver (libcuda.dylib) as an rpath, 
-  # so that the static cuda runtime can find it at runtime.
-  set_property(TARGET main_cuda_test 
-               PROPERTY
-               BUILD_RPATH ${CMAKE_CUDA_IMPLICIT_LINK_DIRECTORIES})
+  add_executable(test_gtest src/test.cpp)
+  target_link_libraries(test_gtest PRIVATE beta_gsl beta_cuda OpenMP::OpenMP_CXX GTest::GTest GTest::Main)
+  gtest_discover_tests(test_gtest)
 endif()
 
 #
-#
-# benchmark_test
-#
+# Benchmarks
 #
 
-add_executable(benchmark_test src/profiling_tests/benchmark_test.cpp)
-set_target_properties( benchmark_test
-                       PROPERTIES 
-                       POSITION_INDEPENDENT_CODE ON
-                       CUDA_SEPARABLE_COMPILATION ON)
-set_target_properties(benchmark_test PROPERTIES CUDA_ARCHITECTURES "75;80;86")
-target_link_libraries(benchmark_test PRIVATE beta_cuda beta_gsl OpenMP::OpenMP_CXX)
+if(BETA_BUILD_BENCHMARKS)
+  add_executable(main_gsl_test src/main_gsl.cpp)
+  target_link_libraries(main_gsl_test PRIVATE beta_gsl)
 
-if(APPLE)
-  # We need to add the path to the driver (libcuda.dylib) as an rpath, 
-  # so that the static cuda runtime can find it at runtime.
-  set_property(TARGET benchmark_test 
-               PROPERTY
-               BUILD_RPATH ${CMAKE_CUDA_IMPLICIT_LINK_DIRECTORIES})
+  add_executable(main_cuda_test src/main_cu.cpp)
+  target_link_libraries(main_cuda_test PRIVATE beta_cuda)
+
+  add_executable(benchmark_test src/profiling_tests/benchmark_test.cpp)
+  target_link_libraries(benchmark_test PRIVATE beta_cuda beta_gsl OpenMP::OpenMP_CXX)
+
+  add_executable(benchmark_cont_frac src/profiling_tests/benchmark_cont_frac.cpp)
+
+  add_executable(bench_base src/profiling_tests/bench.cu)
+  target_compile_options(bench_base PRIVATE
+    $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=${OpenMP_CXX_FLAGS}>)
+  target_link_libraries(bench_base PRIVATE beta_cuda beta_gsl OpenMP::OpenMP_CXX)
 endif()
 
 #
-#
-# benchmark_cont_frac
-#
+# Python module
 #
 
-add_executable(benchmark_cont_frac src/profiling_tests/benchmark_cont_frac.cpp)
-set_target_properties( benchmark_cont_frac
-                       PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
-set_target_properties(benchmark_cont_frac PROPERTIES CUDA_ARCHITECTURES "75;80;86")
-target_link_libraries(benchmark_cont_frac PRIVATE beta_cuda beta_gsl OpenMP::OpenMP_CXX)
+if(BETA_BUILD_PYTHON)
+  # Choose the interpreter with -DPython_EXECUTABLE=/path/to/python
+  find_package(Python REQUIRED COMPONENTS Interpreter Development.Module)
 
-if(APPLE)
-  # We need to add the path to the driver (libcuda.dylib) as an rpath, 
-  # so that the static cuda runtime can find it at runtime.
-  set_property(TARGET benchmark_cont_frac 
-               PROPERTY
-               BUILD_RPATH ${CMAKE_CUDA_IMPLICIT_LINK_DIRECTORIES})
+  # A pip-installed pybind11 is only visible through its own interpreter
+  if(NOT pybind11_DIR)
+    execute_process(
+      COMMAND ${Python_EXECUTABLE} -m pybind11 --cmakedir
+      OUTPUT_VARIABLE BETA_PYBIND11_DIR OUTPUT_STRIP_TRAILING_WHITESPACE
+      ERROR_QUIET RESULT_VARIABLE BETA_PYBIND11_RESULT)
+    if(BETA_PYBIND11_RESULT EQUAL 0)
+      set(pybind11_DIR "${BETA_PYBIND11_DIR}" CACHE PATH "pybind11 CMake directory" FORCE)
+    endif()
+  endif()
+  find_package(pybind11 CONFIG REQUIRED)
+
+  pybind11_add_module(BetaDistCuda MODULE src/pybindings/BetaDistCuda.cpp)
+  # The file name must match the module name, also in Debug builds
+  set_target_properties(BetaDistCuda PROPERTIES DEBUG_POSTFIX "")
+  target_link_libraries(BetaDistCuda PRIVATE beta_cuda)
 endif()
 
 #
-#
-# benchmark_base_CUDA
-#
+# Install
 #
 
-add_executable(bench_base src/profiling_tests/bench.cu src/src_cuda/BetaDistCuda.cu)
-set_target_properties( bench_base
-                       PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
-set_target_properties(bench_base PROPERTIES CUDA_ARCHITECTURES "75;80;86")
-target_compile_options(bench_base PRIVATE $<$<COMPILE_LANGUAGE:CUDA>: --compiler-options -fopenmp -Xcompiler=-fopenmp>)
-target_link_libraries(bench_base PRIVATE beta_gsl OpenMP::OpenMP_CXX)
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
 
-if(APPLE)
-  # We need to add the path to the driver (libcuda.dylib) as an rpath, 
-  # so that the static cuda runtime can find it at runtime.
-  set_property(TARGET bench_base 
-               PROPERTY
-               BUILD_RPATH ${CMAKE_CUDA_IMPLICIT_LINK_DIRECTORIES})
-endif()
+set(BETA_CMAKE_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/BetaCuda)
 
-
-#
-#
-# Python binding
-#
-#
-
-add_library(BetaDistCuda MODULE src/pybindings/BetaDistCuda.cpp)
-set_target_properties(BetaDistCuda PROPERTIES PREFIX "${PYTHON_MODULE_PREFIX}"
-                                           SUFFIX "${PYTHON_MODULE_EXTENSION}"
-                                          CUDA_ARCHITECTURES "75;80;86")
-target_link_libraries(BetaDistCuda PRIVATE beta_cuda OpenMP::OpenMP_CXX pybind11::module)
+install(TARGETS beta_cuda EXPORT BetaCudaTargets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+install(DIRECTORY include/beta_cuda DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} FILES_MATCHING PATTERN "*.hpp")
+install(EXPORT BetaCudaTargets NAMESPACE BetaCuda:: DESTINATION ${BETA_CMAKE_DIR})
+configure_package_config_file(cmake/BetaCudaConfig.cmake.in
+  ${CMAKE_CURRENT_BINARY_DIR}/BetaCudaConfig.cmake INSTALL_DESTINATION ${BETA_CMAKE_DIR})
+write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/BetaCudaConfigVersion.cmake
+  COMPATIBILITY SameMajorVersion)
+install(FILES
+  ${CMAKE_CURRENT_BINARY_DIR}/BetaCudaConfig.cmake
+  ${CMAKE_CURRENT_BINARY_DIR}/BetaCudaConfigVersion.cmake
+  DESTINATION ${BETA_CMAKE_DIR})
