@@ -37,6 +37,7 @@ sed -i -e '/pybind11/d' -e '/add_library(BetaDistCuda/,$d' "$WORK/old-source/CMa
 cmake -S "$WORK/old-source" -B "$WORK/old" -DCMAKE_BUILD_TYPE=Release > "$WORK/old.log" 2>&1
 cmake --build "$WORK/old" -j 8 --target bench_base >> "$WORK/old.log" 2>&1
 
+export LC_ALL=C # decimal points in awk and printf
 median() { grep '^Itr' | awk '{print $NF}' | tail -n +2 | sort -g | awk '{v[NR]=$1} END {printf "%.3f", 1000 * v[int((NR + 1) / 2)]}'; }
 
 printf '%-8s %12s %18s %12s %12s %12s\n' function elements "alpha, beta" "old (ms)" "generic (ms)" "native (ms)"
