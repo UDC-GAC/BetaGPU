@@ -3,7 +3,7 @@ Type: Package
 Title: Beta Distribution on NVIDIA GPUs
 Version: 1.1.0
 Author: Alejandro Fernandez-Fraga
-Maintainer: Alejandro Fernandez-Fraga <your@email.com>
+Maintainer: Alejandro Fernandez-Fraga <a.fernandez3@udc.es>
 Description: Probability density function and cumulative distribution function
     of the beta distribution, computed on an NVIDIA GPU with the beta_cuda
     library. Meant for vectors with many elements or for many distributions.
