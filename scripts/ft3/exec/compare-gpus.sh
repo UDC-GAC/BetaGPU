@@ -9,6 +9,7 @@
 # submitting, from the root of the repository:
 #
 #   sbatch --gres=gpu:a100:1 scripts/ft3/exec/compare-gpus.sh
+#   sbatch -p viz --gres=gpu:t4:1 scripts/ft3/exec/compare-gpus.sh
 #
 # Uses pinned memory, so that the CPU copies do not hide the time of the kernels.
 

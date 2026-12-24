@@ -2,7 +2,7 @@
 
 A C++/CUDA library that computes the probability density function (PDF) and the cumulative distribution function (CDF, the regularized incomplete beta function) of the beta distribution on NVIDIA GPUs. It has optional Python and R bindings.
 
-It works on any GPU supported by the installed CUDA Toolkit. It is tested on an RTX 3070, and also compiles for the T4, A100, RTX 40 and H100 generations.
+It works on any GPU supported by the installed CUDA Toolkit. It is tested on an RTX 3070, a T4 and an A100, and also compiles for the RTX 40 and H100 generations.
 
 ## Building
 

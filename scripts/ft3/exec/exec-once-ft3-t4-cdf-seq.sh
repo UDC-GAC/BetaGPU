@@ -3,8 +3,11 @@
 #SBATCH -o %x-%j.out
 #SBATCH -c 32
 #SBATCH --mem-per-cpu=3G
-#SBATCH --gres=gpu:a100:1
+#SBATCH -p viz
+#SBATCH --gres=gpu:t4:1
 #SBATCH -t 55:00
+
+module load cesga/2020 cuda/12.2.0
 
 EXECUTABLE=bin/bench_base
 

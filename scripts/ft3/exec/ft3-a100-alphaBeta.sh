@@ -1,11 +1,13 @@
 #!/bin/bash
 #SBATCH -J output/AlphaBeta_A100
 #SBATCH -o %x-%j.out
-#SBATCH -c 32
+#SBATCH -c 64
 #SBATCH --mem-per-cpu=3G
-#SBATCH --gres=gpu:a100:1
+#SBATCH --gres=gpu:a100:2
 #SBATCH -t 02:30:00
-#SBATCH --exclusive
+
+# FT3 rejects --exclusive. This asks for all the cores of the node instead, so that no other job
+# disturbs the times. FT3 requires 32 cores per A100, hence the 2 GPUs: only the first one is used.
 
 module load cesga/2020 cuda/12.2.0
 
