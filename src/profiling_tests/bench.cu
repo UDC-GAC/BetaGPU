@@ -105,7 +105,9 @@ void parse_leftover_args(int argc, char *argv[], CommandLineOptions& options) {
 
     if (arg == "-p") {
       if (options.exec_mode != CommandLineOptions::ExecutionMode::CUDA && options.exec_mode != CommandLineOptions::ExecutionMode::CUDA_F && options.exec_mode != CommandLineOptions::ExecutionMode::CUDA_OMP) {
-        throw std::invalid_argument("-p is only for the CUDA modes");
+        // The scripts in scripts/ft3 also use -p with seq and omp: skip those runs without a crash
+        cerr << "-p is only for the CUDA modes" << endl;
+        exit(EXIT_FAILURE);
       }
       options.using_pinned_memory = true;
       used = true;
